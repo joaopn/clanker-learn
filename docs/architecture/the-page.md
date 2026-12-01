@@ -37,7 +37,7 @@ flowchart LR
 | Ports | name a port by hand, as a web app or as raw TCP; raw TCP has no login in front of it, and the panel says so | the broker's port verbs |
 | Settings | Interface (themes, terminal theme, editor zoom, CLI width and font size, kept by the browser), Software, Tutor (the Claude token, the default agent, the tutor's instructions), Backup, How it runs (sysbox or privileged, the certificate) | the broker, the tutor service |
 | Knowledge | what clanker-learn keeps about you (see [Knowledge](knowledge.md)) | the tutor service |
-| First-visit tour | on the first login with no projects: a dim layer that lights one part at a time (Settings → Tutor, Knowledge's brief, + New project, the Goals message box) with a short card beside it, the lit part left usable; later, once, a note beside Build all. Finished or skipped, it is kept in the browser's storage; Settings → Interface → Show the tour again starts it over | nothing: the page alone |
+| First-visit tour | on the first login with no projects: a dim layer that lights one part at a time (Settings → Tutor, Knowledge's brief, + New project, the Goals message box) with a short card beside it, the lit part left usable; later, once, a note beside Build all. Finished or skipped, it stays away for the browser tab (`sessionStorage`) and comes back at a later login while there are still no projects; Settings → Interface → Show the tour again starts it over | nothing: the page alone |
 
 A stop pressed on a project's row or in its gear closes that project once the stop has ended well, as research-sandbox does: its tabs go with their terminals and frames, so nothing keeps connecting to a stopped sandbox, and its lessons fold. Its tab arrangement and lesson list are kept, so the tabs come back when it runs again.
 
@@ -47,7 +47,7 @@ In privileged mode a quiet line at the bottom of the project list says so and le
 
 The project list is a rail that is hidden by default behind a Projects tab: it floats over the page when shown and closes on a click outside, unless it is pinned beside the page; its width changes by dragging its edge. A tab dragged to the side of the tab area opens a second column, and a third; tabs move between columns by dragging, the line between two columns changes their widths, and the layout is remembered per project. This is research-sandbox's column layout and project rail, lifted.
 
-The browser's storage (`localStorage`) holds which project, tab, columns and lessons were last shown, the rail's state, the interface settings, and whether the first-visit tour and the Build all note were shown: nothing else.
+The browser's storage (`localStorage`) holds which project, tab, columns and lessons were last shown, the rail's state, the interface settings, and whether the Build all note was shown: nothing else. Whether the first-visit tour was finished or skipped is kept for the tab only.
 
 ### What a conversation can show
 

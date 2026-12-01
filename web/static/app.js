@@ -424,8 +424,8 @@ function enterApp(projects) {
     // The default agent, named in each lesson's choice of agent.
     if (S.page !== "settings") refreshTutorSettings();
     render();
-    // The first visit: no projects, and this browser has not finished or skipped the tour.
-    if (!S.projects.length && storeGet(TOUR_KEY) !== "1") tourStart();
+    // The first visit: no projects, and the tour was not finished or skipped in this tab.
+    if (!S.projects.length && tourSeen() !== "1") tourStart();
 }
 
 // Everything of a login goes: timers, terminals (their sockets closed), frames, dialogs.
@@ -1385,7 +1385,7 @@ function makeInterfaceSettings() {
         row("CLI width", makeCliWidthSelector()),
         row("CLI font size", makeTermFontSizeSelector()),
         h("div", { class: "field if-row" }, h("span", {}, "First-visit tour"),
-            h("button", { type: "button", onclick: () => { storeDel(TOUR_KEY); tourStart(); } }, "Show the tour again")));
+            h("button", { type: "button", onclick: () => { tourSeen(""); tourStart(); } }, "Show the tour again")));
 }
 
 // ---- the sidebar's width: RS's rail splitter ------------------------------------------------
@@ -6048,11 +6048,18 @@ async function followOp(opId, title, opts) {
 }
 
 // ---- the first-visit tour: a dim layer with a lit part, a card beside it ----------------------
-// Shown once per browser, while there are no projects; Settings -> Interface starts it again.
+// Shown at a login while there are no projects, unless finished or skipped in this tab; Settings -> Interface starts it again.
 // The lit part is looked up by its step's function at every tick (render() rebuilds the page),
 // and stays usable: the dim layer blocks every click but the ones on it.
 
-const TOUR_KEY = "cl-tour-done";            // browser storage: "1" once the tour was finished or skipped
+// "1" once the tour was finished or skipped in this tab: kept for the tab only (sessionStorage), so it
+// comes back at the next login while there are still no projects, a fresh installation included.
+const TOUR_KEY = "cl-tour-done";
+function tourSeen(v) {
+    try { if (v === undefined) return sessionStorage.getItem(TOUR_KEY); if (v) sessionStorage.setItem(TOUR_KEY, v); else sessionStorage.removeItem(TOUR_KEY); }
+    catch (_) { /* the page works without it */ }
+    return null;
+}
 const TOUR_HINT_KEY = "cl-tour-build-all";  // "1" once the Build all hint was shown
 const TOUR_EVERY_MS = 200;
 const TOUR_PAD = 6;                         // px between the lit part and its ring
@@ -6117,7 +6124,7 @@ function tourStart() {
 
 // Removes the tour; `done` keeps it from coming back by itself (finished or skipped).
 function tourStop(done) {
-    if (done) storeSet(TOUR_KEY, "1");
+    if (done) tourSeen("1");
     if (!tour.root) return;
     clearInterval(tour.timer);
     window.removeEventListener("keydown", tourKey, true);

@@ -112,7 +112,7 @@ The first time you log in with no projects, a short tour shows where things star
 
 **Next** and **Back** move between the steps, **Skip tour** or Esc ends it, and **Done** closes it at the end. Later, the first time an approved plan shows **Build all**, a small note beside it says what it does; it goes with any click.
 
-The browser remembers that you finished or skipped the tour, and it does not come back by itself. To see it again, press **Show the tour again** in Settings → Interface.
+Finished or skipped, the tour stays away for as long as the browser tab is open. It comes back at a later login only while you have no project yet. To see it again at any time, press **Show the tour again** in Settings → Interface.
 
 ## Opening the page
 
