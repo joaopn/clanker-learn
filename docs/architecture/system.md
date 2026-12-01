@@ -40,7 +40,7 @@ The init is the container's main process (tini is pid 1, the init its only child
 
 ### The two modes
 
-A Docker daemon inside a container needs more than a plain container gets. clanker-learn runs in one of two ways, chosen by one setting, `CL_MODE`. `./setup` writes it into `.env` the first time it runs: `sysbox` when Docker on the machine has sysbox's runtime (`sysbox-runc`), `privileged` when it has not. `compose.yaml` then takes the matching file, `modes/sysbox.yaml` or `modes/privileged.yaml`, which sets the runtime or the privilege and passes `CL_MODE` into the container.
+A Docker daemon inside a container needs more than a plain container gets. clanker-learn runs in one of two ways, chosen by one setting, `CL_MODE`. `./setup` asks for it and writes it into `.env`, offering `sysbox` when Docker on the machine has sysbox's runtime (`sysbox-runc`) and `privileged` when it has not; it refuses sysbox where Docker has no such runtime. `compose.yaml` then takes the matching file, `modes/sysbox.yaml` or `modes/privileged.yaml`, which sets the runtime or the privilege and passes `CL_MODE` into the container.
 
 | | sysbox mode | privileged mode |
 |---|---|---|
@@ -197,7 +197,7 @@ The learner starts one thing and stops one thing. The sandboxes are plain contai
 
 ### The mode is declared, not detected, by the container
 
-From the inside, a privileged container nested in a sysbox one looks like sysbox, so a guess could silently give the weaker boundary. The choice is made once, outside: `./setup` asks Docker which runtimes it has, writes the flag, and says which boundary it chose. Compose cannot make that check itself (a missing runtime stops `docker compose up` before any container exists), so it is a setup step and not part of every start.
+From the inside, a privileged container nested in a sysbox one looks like sysbox, so a guess could silently give the weaker boundary. The choice is made outside: `./setup` asks Docker which runtimes it has, offers the mode it can run, and writes the flag. Compose cannot make that check itself (a missing runtime stops `docker compose up` before any container exists), so it is a setup step and not part of every start.
 
 ### The rules go in before the daemon starts
 
@@ -229,7 +229,7 @@ On a machine whose resolver is a home router or a tailnet's resolver, a sandbox 
 
 ### Compose, with defaults in the committed file
 
-`compose.yaml` holds every default as `${VAR:-default}`; your machine's settings are in `.env`, which git ignores and `./setup` creates. The image is built at every `docker compose up` without a provenance record, so an unchanged build keeps its image id and leaves the running container and its sandboxes alone, while a code change is picked up by the same command.
+`compose.yaml` holds every default as `${VAR:-default}`; your machine's settings are in `.env`, which git ignores and `./setup` writes: it makes it from `.env.example`, then replaces or appends only the lines of the settings it asks for (mode, address, ports), keeping every other line, and starts the container with `docker compose up -d`. It refuses `0.0.0.0` as the address, which would publish the raw TCP ports, which have no login, on every network. After the start it reads the status answer from inside the container until the web server is up, then prints the set-up code from the container's log (the last such line) unless a password is set. The image is built at every `docker compose up` without a provenance record, so an unchanged build keeps its image id and leaves the running container and its sandboxes alone, while a code change is picked up by the same command.
 
 ### No ZFS tool in the image
 
@@ -244,7 +244,7 @@ With one present, containerd's start-up waits ten seconds on a storage probe and
 | Path | What |
 |---|---|
 | `compose.yaml`, `modes/sysbox.yaml`, `modes/privileged.yaml` | The service, its defaults, its ports and volumes, and the two modes |
-| `.env.example`, `setup` | The settings file `./setup` copies to `.env`, and the setup command (mode, certificates) |
+| `.env.example`, `setup` | The settings file `./setup` copies to `.env`, and the setup command (the questions and flags for mode, address and ports; the start and the set-up code; certificates) |
 | `outer/Dockerfile` | The outer image: Debian, pinned Docker and containerd, crun, the self-test binary, the files of every inner image |
 | `outer/init.py` | The start sequence, the refusals, the watch, the state, the set-up code, starting the broker and the keeper |
 | `outer/guard.py` | The guard rules: what they are, applying them, checking them |

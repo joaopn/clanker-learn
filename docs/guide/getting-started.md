@@ -23,17 +23,20 @@ cd clanker-learn
 ./setup
 ```
 
-`./setup` writes `.env`, this machine's settings, from `.env.example`. It asks Docker whether it has sysbox's runtime (`sysbox-runc`), sets `CL_MODE=sysbox` if it has and `CL_MODE=privileged` if not, and says which and why. It never overwrites an `.env` that exists: run again, it says the file is kept and which mode it holds, and warns when it holds sysbox while Docker has no sysbox runtime. Git ignores `.env`, so `git pull` leaves it alone. The rest of what `./setup` does is in [Configuration](configuration.md#the-setup-command).
+`./setup` asks a few questions, one at a time. Each shows the value it has now (the default the first time); Enter keeps it.
+
+1. **The mode**: `sysbox` or `privileged` (see [Sysbox or privileged](configuration.md#sysbox-or-privileged)). It offers sysbox when Docker on the machine has sysbox's runtime (`sysbox-runc`) and privileged when it has not, and refuses sysbox where Docker cannot run it.
+2. **The address to publish on**: `127.0.0.1` (this machine only, the default), the machine's tailnet address when it is in a [Tailscale](https://tailscale.com) tailnet, its other addresses, or one you type. `0.0.0.0` is refused: it would publish every port, the raw TCP ports that have no login among them, on every network the machine is on.
+3. **The ports**: keep them (the page on 7788, the web-app tabs on 11100-11164, the raw TCP ports on 11200-11299, the status port on 8080), or choose each.
+4. **A trusted certificate** from Tailscale, when you chose the tailnet address (see [A trusted certificate](configuration.md#a-trusted-certificate)).
+
+Then it shows what it will write and asks `Write .env and start clanker-learn now (docker compose up -d)? [Y/n]`. `.env` holds this machine's settings; git ignores it, so `git pull` leaves it alone. Run `./setup` again whenever you want to change a setting: it asks the same questions, showing your answers. Its flags, for a script, are in [Configuration](configuration.md#the-setup-command).
 
 ## Start it
 
-In the copy of the repository:
+`./setup` starts clanker-learn when you answer yes to its last question. The first time, this builds the image (a few minutes, with the internet), then starts the container. `./setup` waits for the page to answer, then prints the set-up code for the first password and the address to open.
 
-```
-docker compose up
-```
-
-The first time, this builds the image (a few minutes, with the internet), then starts the container and shows its log, set-up code included. `Ctrl-C` stops it. To run it in the background instead, add `-d`, and read the log with `docker compose logs`.
+If you answered no, start it later with `./setup --start` (which also prints the set-up code), or with `docker compose up -d` in the copy of the repository. `docker compose up`, without `-d`, starts it in the foreground and shows its log; `Ctrl-C` stops it. The log of a container in the background is in `docker compose logs`.
 
 The container is called `clanker-learn`, so every `docker exec clanker-learn …` in this guide works from anywhere on the machine. The `docker compose …` commands are run in the copy of the repository.
 
@@ -68,9 +71,21 @@ A step that failed says `down: <why>` or `failed: <why>`. The log says the same 
 
 ## The first password
 
-Open **https://127.0.0.1:7788** in a browser on the same machine. The certificate is clanker-learn's own, made at the first start and signed by nobody else, so the browser warns the first time: accept it for that address. (To get a certificate the browser trusts, see [A trusted certificate](configuration.md#a-trusted-certificate).)
+`./setup` prints the set-up code once the page answers:
 
-While no password is set, the page asks for a set-up code and a new password of at least 8 characters. The code is in the container's log (`docker compose logs`), on the line `No password is set yet. The set-up code is …`. It is new at every start and good until the container stops or a password is set. Ten wrong codes within a minute shut it for a minute.
+```
+No password is set yet. The set-up code is:
+
+    <the code>
+```
+
+Open the address it prints (**https://127.0.0.1:7788/** by default) in a browser. The certificate is clanker-learn's own, made at the first start and signed by nobody else, so the browser warns the first time: accept it for that address. (To get a certificate the browser trusts, see [A trusted certificate](configuration.md#a-trusted-certificate).) While no password is set, the page asks for the set-up code and a new password of at least 8 characters.
+
+The code is new at every start and good until the container stops or a password is set. Ten wrong codes within a minute shut it for a minute. To read it again, in the copy of the repository:
+
+```
+docker compose logs clanker-learn | grep 'The set-up code is'
+```
 
 Or set the password from the machine, without the code. It asks for the password twice, without showing it:
 
@@ -88,11 +103,11 @@ printf '%s' 'the new password' | docker exec -i clanker-learn cl passwd
 
 ## Opening the page
 
-Log in at **https://127.0.0.1:7788**. The password never leaves the browser: the page sends a proof made from it. A login lasts a working day (8 hours).
+Log in at the address `./setup` printed (**https://127.0.0.1:7788** by default). The password never leaves the browser: the page sends a proof made from it. A login lasts a working day (8 hours).
 
 The page opens with the tab strip across the top. Its first tab, **Projects**, shows the sidebar: your projects, each with its lessons under it, and at the bottom **+ New project**, **Knowledge**, **Settings** and **Log out**. Press **+ New project** to make your first one: see [Projects and sandboxes](projects.md), then [Goals and the study plan](goals-and-plans.md).
 
-The page is published on the machine's loopback address only, so it can be reached from that machine and no other. To reach it from another machine, see [The settings in .env](configuration.md#the-settings-in-env).
+By default the page is published on the machine's loopback address only, so it can be reached from that machine and no other. To reach it from another machine, run `./setup` again and choose another address.
 
 ## Updating
 
@@ -148,15 +163,14 @@ In two named volumes, and nowhere else. They outlive the container.
 
 ## Moving an install made with `docker run`
 
-An earlier version of these instructions started clanker-learn with `docker build` and `docker run`. To move such an install to Compose, remove its container (the volumes stay), then set up and start as above:
+An earlier version of these instructions started clanker-learn with `docker build` and `docker run`. To move such an install to Compose, remove its container (the volumes stay), then run `./setup` as above:
 
 ```
 docker rm -f clanker-learn
 ./setup
-docker compose up -d
 ```
 
-The volumes keep their names, `clanker-learn-data` and `clanker-learn-docker`, so the new container finds every project, conversation and the password. At each `docker compose up`, Compose warns that each volume "already exists but was not created by Docker Compose"; that is expected, and it uses them all the same. If the old install ran privileged on a machine that has sysbox, `./setup` now chooses sysbox.
+The volumes keep their names, `clanker-learn-data` and `clanker-learn-docker`, so the new container finds every project, conversation and the password. At each `docker compose up`, Compose warns that each volume "already exists but was not created by Docker Compose"; that is expected, and it uses them all the same. If the old install ran privileged on a machine that has sysbox, `./setup` now offers sysbox.
 
 Such volumes are also left behind by `docker compose down -v` (`Volume … Skipped Volume was not created by Docker Compose`). To uninstall, remove them by name: `docker volume rm clanker-learn-data clanker-learn-docker`.
 

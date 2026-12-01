@@ -1,7 +1,20 @@
 #!/bin/sh
-# ./setup                   Creates .env from .env.example, with CL_MODE set to sysbox when Docker
-#                           has sysbox's runtime and to privileged when it does not. An existing
-#                           .env is never overwritten.
+# ./setup                   Sets clanker-learn up on this machine: run it first, and again whenever a
+#                           setting should change. In a terminal it asks one question at a time, each
+#                           showing the value .env holds (or the default) and taking it on Enter: the
+#                           mode (sysbox or privileged), the address to publish on, the ports, and a
+#                           trusted certificate from Tailscale when the address is the tailnet one.
+#                           Then it writes the answers into .env (made from .env.example when there is
+#                           none; every other line is kept), starts clanker-learn (docker compose up -d),
+#                           waits for the page, and prints the set-up code for the first password and
+#                           the address to open.
+# ./setup [--mode sysbox|privileged] [--bind <address>] [--web-port <n>] [--tab-ports <lo-hi>]
+#         [--tcp-ports <lo-hi>] [--status-port <n>] [--start] [--yes | -y]
+#                           The same without questions: each flag sets its setting, the others keep
+#                           the value .env holds (or the default). A wrong value is an error (exit 2).
+#                           --start then starts it as above; --yes takes every value as it is and
+#                           starts. Without --start or --yes it writes .env and prints how to start.
+#                           Without a terminal nothing is ever asked.
 # ./setup cert-tailscale [--yes | -y]
 #                           Gets a certificate for this machine's tailnet name from Tailscale (Let's
 #                           Encrypt) and gives it to the running clanker-learn's web server in place
@@ -17,8 +30,19 @@ cd "$(dirname "$0")"
 CONTAINER=clanker-learn
 TLS=/data/web/tls   # cl-web's /data/tls, in the outer container
 
+# The defaults, as compose.yaml has them.
+DEF_BIND=127.0.0.1
+DEF_WEB=7788
+DEF_TABS=11100-11164
+DEF_TCP=11200-11299
+DEF_STATUS=8080
+
 usage() {
-    echo "usage: ./setup                            create .env (an existing one is kept)"
+    echo "usage: ./setup                            set clanker-learn up or change its settings (asks in a terminal), then start it"
+    echo "       ./setup [--mode sysbox|privileged] [--bind <address>] [--web-port <n>] [--tab-ports <lo-hi>]"
+    echo "               [--tcp-ports <lo-hi>] [--status-port <n>] [--start] [--yes|-y]"
+    echo "                                          the same without questions: the flags set those settings, the rest"
+    echo "                                          keep their value; --start starts it, --yes takes every value and starts"
     echo "       ./setup cert-tailscale [--yes|-y]  give clanker-learn a trusted certificate for this machine's tailnet name"
     echo "       ./setup cert-self-signed           go back to the web server's own self-signed certificate"
 }
@@ -68,7 +92,7 @@ create_env() {
     else
         mode=privileged
         echo "Docker has no sysbox runtime (sysbox-runc), so CL_MODE=privileged: the container will be root-equivalent on this machine."
-        echo "To run on sysbox instead, install sysbox and set CL_MODE=sysbox in .env (docs/guide/configuration.md says what each gives)."
+        echo "To run on sysbox instead, install sysbox, then run ./setup again and choose sysbox (docs/guide/configuration.md says what each gives)."
     fi
     sed "s/^CL_MODE=.*/CL_MODE=$mode/" .env.example > .env.tmp
     mv .env.tmp .env
@@ -90,18 +114,22 @@ restart_web() {
     fi
 }
 
+# This machine's tailnet name: Self.DNSName of `tailscale status --json`, its trailing dot
+# dropped (RS's _detect_tailscale_fqdn), or "" when it cannot be read. The JSON is cut at its
+# commas so that the first DNSName after "Self" is Self's, however the JSON is laid out.
+tailnet_name() {
+    name=$(tailscale status --json 2>/dev/null | tr ',' '\n' | sed -n '/"Self"/,$p' \
+        | sed -n 's/.*"DNSName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    printf '%s\n' "${name%.}"
+}
+
 cert_tailscale() {
     if ! command -v tailscale >/dev/null 2>&1; then
         echo "The tailscale command is not on PATH. Install Tailscale on this machine first: https://tailscale.com/download" >&2
         exit 1
     fi
     require_running
-    # The machine's tailnet name: Self.DNSName of `tailscale status --json`, its trailing dot
-    # dropped (RS's _detect_tailscale_fqdn). The JSON is cut at its commas so that the first
-    # DNSName after "Self" is Self's, however the JSON is laid out.
-    fqdn=$(tailscale status --json 2>/dev/null | tr ',' '\n' | sed -n '/"Self"/,$p' \
-        | sed -n 's/.*"DNSName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-    fqdn=${fqdn%.}
+    fqdn=$(tailnet_name)
     if [ -z "$fqdn" ]; then
         echo "This machine's tailnet name could not be read. Check with \`tailscale status\` that Tailscale runs and this machine is in a tailnet." >&2
         exit 1
@@ -221,8 +249,339 @@ cert_self_signed() {
     fi
 }
 
+# --- the settings: what is allowed ----------------------------------------------------------
+# Each *_problem function prints the sentence that says what is wrong, or nothing when the
+# value is right; it always returns 0 (its output is the answer).
+
+mode_problem() {
+    case $1 in
+        sysbox)
+            [ "$sysbox" = yes ] || echo "Docker on this machine has no sysbox runtime (sysbox-runc), so sysbox would not start. Choose privileged, or install sysbox first (https://github.com/nestybox/sysbox)." ;;
+        privileged) ;;
+        *) echo "The mode is sysbox or privileged, not \"$1\"." ;;
+    esac
+    return 0
+}
+
+bind_problem() {
+    case $1 in
+        "" | 0.0.0.0 | :: | "[::]" | "*")
+            echo "\"$1\" is not allowed: it publishes every port, including the raw TCP ports that have no login, on every network this machine is on. Bind one address of this machine instead."
+            return 0 ;;
+        *[!0-9.]* | .* | *. | *..*)
+            echo "\"$1\" is not an IPv4 address (four numbers from 0 to 255, like 192.168.1.20)."
+            return 0 ;;
+    esac
+    old_ifs=$IFS
+    IFS=.
+    # shellcheck disable=SC2086 # split on the dots on purpose
+    set -- $1
+    IFS=$old_ifs
+    if [ $# -ne 4 ]; then
+        echo "That is not an IPv4 address (four numbers from 0 to 255, like 192.168.1.20)."
+        return 0
+    fi
+    for octet in "$@"; do
+        if [ ${#octet} -gt 3 ] || [ "$octet" -gt 255 ]; then
+            echo "That is not an IPv4 address (four numbers from 0 to 255, like 192.168.1.20)."
+            return 0
+        fi
+    done
+    return 0
+}
+
+# A port: a whole number from 1024 to 65535.
+is_port() {
+    case $1 in "" | 0* | *[!0-9]*) return 1 ;; esac
+    [ ${#1} -le 5 ] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]
+}
+
+# A range of ports, lo-hi, lo not above hi.
+is_range() {
+    case $1 in *-*-* | -* | *-) return 1 ;; *-*) ;; *) return 1 ;; esac
+    is_port "${1%-*}" && is_port "${1#*-}" && [ "${1%-*}" -le "${1#*-}" ]
+}
+
+PORT_RULE="a whole number from 1024 to 65535"
+RANGE_RULE="a range lo-hi of ports from 1024 to 65535, lo not above hi, like 11100-11164"
+
+# Prints that two of the ports overlap (name, lo, hi, name, lo, hi), and returns 0, if they do.
+overlap() {
+    if [ "$2" -le "$6" ] && [ "$5" -le "$3" ]; then
+        echo "$1 and $4 overlap: each needs ports of its own."
+        return 0
+    fi
+    return 1
+}
+
+# The page's port, the tabs' range, the raw TCP range, the status port.
+ports_problem() {
+    is_port "$1" || { echo "The page's port must be $PORT_RULE, not \"$1\"."; return 0; }
+    is_range "$2" || { echo "The web-app tabs' ports must be $RANGE_RULE, not \"$2\"."; return 0; }
+    is_range "$3" || { echo "The raw TCP ports must be $RANGE_RULE, not \"$3\"."; return 0; }
+    is_port "$4" || { echo "The status port must be $PORT_RULE, not \"$4\"."; return 0; }
+    overlap "The page's port ($1)" "$1" "$1" "the web-app tabs' ports ($2)" "${2%-*}" "${2#*-}" && return 0
+    overlap "The page's port ($1)" "$1" "$1" "the raw TCP ports ($3)" "${3%-*}" "${3#*-}" && return 0
+    overlap "The page's port ($1)" "$1" "$1" "the status port ($4)" "$4" "$4" && return 0
+    overlap "The web-app tabs' ports ($2)" "${2%-*}" "${2#*-}" "the raw TCP ports ($3)" "${3%-*}" "${3#*-}" && return 0
+    overlap "The web-app tabs' ports ($2)" "${2%-*}" "${2#*-}" "the status port ($4)" "$4" "$4" && return 0
+    overlap "The raw TCP ports ($3)" "${3%-*}" "${3#*-}" "the status port ($4)" "$4" "$4" && return 0
+    return 0
+}
+
+# --- the questions ---------------------------------------------------------------------------
+
+# Prints $1 and reads the answer into $answer. End of input ends ./setup: nothing is written.
+ask() {
+    printf '%s' "$1"
+    if ! read -r answer; then
+        echo
+        echo "No answer (end of input): nothing was written." >&2
+        exit 1
+    fi
+}
+
+# Asks $1 until the answer is yes (or Enter) or no; returns 0 for yes.
+confirm() {
+    while :; do
+        ask "$1 [Y/n] "
+        case $answer in
+            "" | [Yy] | [Yy][Ee][Ss]) return 0 ;;
+            [Nn] | [Nn][Oo]) return 1 ;;
+        esac
+        echo "Answer y or n."
+    done
+}
+
+ask_mode() {
+    echo
+    echo "1. Mode: how clanker-learn runs its own Docker daemon, for the sandboxes."
+    echo "   sysbox      the safer way: root in the container is not root on this machine. Needs sysbox installed."
+    echo "   privileged  works with Docker alone, but the container is root-equivalent on this machine."
+    if [ "$sysbox" = yes ]; then
+        echo "   Docker here has sysbox's runtime (sysbox-runc)."
+    else
+        echo "   Docker here has no sysbox runtime (sysbox-runc), so only privileged can start."
+    fi
+    problem=$(mode_problem "$mode")
+    if [ -n "$problem" ]; then
+        echo "   .env says CL_MODE=$mode: $problem"
+        mode=$mode_default
+    fi
+    while :; do
+        ask "Mode (sysbox or privileged) [$mode]: "
+        case $answer in
+            "") pick=$mode ;;
+            [Ss] | [Ss]ysbox) pick=sysbox ;;
+            [Pp] | [Pp]rivileged) pick=privileged ;;
+            *) pick=$answer ;;
+        esac
+        problem=$(mode_problem "$pick")
+        [ -z "$problem" ] && break
+        echo "$problem"
+    done
+    mode=$pick
+}
+
+# The addresses to offer, one per line: the address, then what it is.
+address_choices() {
+    echo "127.0.0.1 this machine only"
+    if [ -n "$ts_ip" ]; then
+        name=${ts_name:-its name could not be read}
+        echo "$ts_ip this machine's tailnet address ($name)"
+    fi
+    if command -v ip >/dev/null 2>&1; then
+        ip -4 -o addr show 2>/dev/null | awk '{ sub("@.*", "", $2); sub("/.*", "", $4); print $2, $4 }'
+    elif command -v hostname >/dev/null 2>&1; then
+        for address in $(hostname -I 2>/dev/null); do echo "- $address"; done
+    fi | while read -r dev address; do
+        case $dev in lo | docker* | br-* | veth* | tailscale*) continue ;; esac
+        case $address in 127.* | 172.17.* | *:* | "") continue ;; esac
+        [ "$address" != "$ts_ip" ] || continue
+        if [ "$dev" = - ]; then
+            echo "$address an address of this machine"
+        else
+            echo "$address this machine's address on $dev"
+        fi
+    done
+}
+
+ask_bind() {
+    echo
+    echo "2. Address to publish on (CL_BIND): where the page and every port of clanker-learn can be reached."
+    default=$bind
+    problem=$(bind_problem "$bind")
+    if [ -n "$problem" ]; then
+        echo "   .env says CL_BIND=$bind. $problem"
+        default=$DEF_BIND
+    fi
+    choices=$(address_choices)
+    if ! printf '%s\n' "$choices" | awk -v a="$default" '$1 == a { found = 1 } END { exit !found }'; then
+        choices="$choices
+$default the address .env holds now"
+    fi
+    count=$(printf '%s\n' "$choices" | wc -l)
+    typed=$((count + 1))
+    printf '%s\n' "$choices" | awk '{ a = $1; $1 = ""; printf "   %d) %-16s%s\n", NR, a, substr($0, 2) }'
+    echo "   $typed) type an address"
+    while :; do
+        ask "Choose 1-$typed, or press Enter for $default: "
+        case $answer in
+            "") pick=$default ;;
+            *[!0-9]*) pick=$answer ;;
+            *)
+                if [ "${#answer}" -le 3 ] && [ "$answer" -ge 1 ] && [ "$answer" -le "$count" ]; then
+                    pick=$(printf '%s\n' "$choices" | sed -n "${answer}p" | cut -d' ' -f1)
+                elif [ "${#answer}" -le 3 ] && [ "$answer" -eq "$typed" ]; then
+                    ask "Address: "
+                    pick=$answer
+                else
+                    echo "Choose a number from 1 to $typed."
+                    continue
+                fi ;;
+        esac
+        problem=$(bind_problem "$pick")
+        [ -z "$problem" ] && break
+        echo "$problem"
+    done
+    bind=$pick
+}
+
+# Asks for one port setting: $1 the question, $2 the current value, $3 is_port or is_range,
+# $4 the rule. The answer is in $value.
+ask_value() {
+    while :; do
+        ask "$1 [$2]: "
+        value=${answer:-$2}
+        "$3" "$value" && return 0
+        echo "It must be $4."
+    done
+}
+
+ask_ports() {
+    echo
+    echo "3. Ports. Each is published on the same number on $bind as inside the container."
+    problem=$(ports_problem "$web" "$tabs" "$tcp" "$status")
+    if [ -z "$problem" ]; then
+        confirm "Keep the ports (page $web, web-app tabs $tabs, raw TCP $tcp, status $status)?" && return 0
+    else
+        echo "The ports .env holds are not right: $problem"
+    fi
+    while :; do
+        ask_value "The page's port (CL_WEB_PORT)" "$web" is_port "$PORT_RULE"
+        web=$value
+        ask_value "The web-app tabs' ports, one per tab (CL_ORIGIN_PORTS)" "$tabs" is_range "$RANGE_RULE"
+        tabs=$value
+        ask_value "The raw TCP ports you name by hand in a project; no login is in front of them (CL_PASSTHROUGH_PORTS)" "$tcp" is_range "$RANGE_RULE"
+        tcp=$value
+        ask_value "The status port, the start's progress (CL_STATUS_PORT)" "$status" is_port "$PORT_RULE"
+        status=$value
+        problem=$(ports_problem "$web" "$tabs" "$tcp" "$status")
+        [ -z "$problem" ] && return 0
+        echo "$problem Choose them again."
+    done
+}
+
+# --- writing .env, starting, the first password ----------------------------------------------
+
+# Sets $1 to $2 in .env unless .env says so already, or does not set it and $2 is its default $3.
+put() {
+    now=$(env_value "$1")
+    [ "$now" != "$2" ] || return 0
+    if [ -z "$now" ] && [ "$2" = "$3" ]; then
+        return 0
+    fi
+    env_set "$1" "$2"
+}
+
+write_env() {
+    if [ ! -e .env ]; then
+        cp .env.example .env
+        echo "Made .env from .env.example."
+    fi
+    put CL_MODE "$mode" sysbox
+    put CL_BIND "$bind" "$DEF_BIND"
+    put CL_WEB_PORT "$web" "$DEF_WEB"
+    put CL_ORIGIN_PORTS "$tabs" "$DEF_TABS"
+    put CL_PASSTHROUGH_PORTS "$tcp" "$DEF_TCP"
+    put CL_STATUS_PORT "$status" "$DEF_STATUS"
+    echo "Wrote the settings into .env."
+}
+
+page_url() {
+    host=$bind
+    if [ -n "$ts_ip" ] && [ "$bind" = "$ts_ip" ] && [ -n "$ts_name" ]; then
+        host=$ts_name
+    fi
+    echo "https://$host:$web/"
+}
+
+# Asks the status answer from inside the container: three lines, the state, the web server's
+# state and the reason. The answer is 503 until the start is ready, with the same body.
+STATE_PY='import json, sys, urllib.error, urllib.request
+try:
+    answer = urllib.request.urlopen(sys.argv[1], timeout=3)
+except urllib.error.HTTPError as exc:
+    answer = exc
+state = json.load(answer)
+print(state.get("state", ""))
+print(state.get("web", ""))
+print(" ".join(str(state.get("reason", "")).split()))'
+
+# Sets $page to up, off, refused (with $reason) or late, polling every 2 seconds for 3 minutes.
+wait_for_page() {
+    echo
+    echo "Waiting for the page to answer (up to 3 minutes)..."
+    tries=0
+    while [ "$tries" -lt 90 ]; do
+        out=$(docker exec "$CONTAINER" python3 -c "$STATE_PY" "http://127.0.0.1:$status/state.json" 2>/dev/null || true)
+        case $(printf '%s\n' "$out" | sed -n 1p) in
+            refused)
+                page=refused
+                reason=$(printf '%s\n' "$out" | sed -n 3p)
+                return 0 ;;
+        esac
+        case $(printf '%s\n' "$out" | sed -n 2p) in
+            up) page=up; return 0 ;;
+            off) page=off; return 0 ;;
+        esac
+        tries=$((tries + 1))
+        sleep 2
+    done
+    page=late
+}
+
+how_to_get_code() {
+    echo "  Read the set-up code from the container's log:"
+    echo "    docker compose logs clanker-learn | grep 'The set-up code is'"
+    echo "  Or set the password here instead, without the code:"
+    echo "    docker exec -it clanker-learn cl passwd"
+}
+
+first_password() {
+    if docker exec "$CONTAINER" test -e /data/broker/passwd.json; then
+        echo "A password is set already: log in with it."
+        return 0
+    fi
+    code=$(docker logs "$CONTAINER" 2>&1 \
+        | sed -n 's/.*No password is set yet\. The set-up code is \([a-z0-9]*\)\..*/\1/p' | tail -n 1)
+    if [ -z "$code" ]; then
+        echo "No password is set yet, and the set-up code could not be read from the container's log."
+        how_to_get_code
+        return 0
+    fi
+    echo "No password is set yet. The set-up code is:"
+    echo
+    echo "    $code"
+    echo
+    echo "Open the page, enter the code and choose a password. The code is good until the container stops or a password is set."
+    echo "To read it again: docker compose logs clanker-learn | grep 'The set-up code is'"
+    echo "Or set the password here instead: docker exec -it clanker-learn cl passwd"
+}
+
+# --- the command -------------------------------------------------------------------------------
+
 case ${1-} in
-    "") ;;
     cert-tailscale)
         shift
         assume_yes=no
@@ -237,18 +596,170 @@ case ${1-} in
         [ $# -eq 1 ] || { usage >&2; exit 2; }
         cert_self_signed; exit 0 ;;
     -h | --help | help) usage; exit 0 ;;
-    *) usage >&2; exit 2 ;;
 esac
 
-if [ -e .env ]; then
-    docker_runtimes
-    mode=$(sed -n 's/^[[:space:]]*CL_MODE=\([^[:space:]#]*\).*/\1/p' .env | tail -n 1)
-    echo ".env exists and is kept; it says CL_MODE=${mode:-<not set: sysbox>}."
-    if [ "${mode:-sysbox}" = sysbox ] && [ "$sysbox" = no ]; then
-        echo "Warning: Docker has no sysbox-runc runtime, so this mode will not start; set CL_MODE=privileged in .env, or install sysbox."
+docker_runtimes
+if [ "$sysbox" = yes ]; then mode_default=sysbox; else mode_default=privileged; fi
+
+interactive=no
+if [ $# -eq 0 ] && [ -t 0 ]; then
+    interactive=yes
+fi
+
+bad() {
+    echo "$1" >&2
+    exit 2
+}
+
+# The flags, each checked as it comes.
+start=no
+f_mode='' f_bind='' f_web='' f_tabs='' f_tcp='' f_status=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        --mode | --bind | --web-port | --tab-ports | --tcp-ports | --status-port)
+            [ $# -ge 2 ] || { echo "$1 needs a value." >&2; usage >&2; exit 2; }
+            case $1 in
+                --mode)
+                    problem=$(mode_problem "$2")
+                    [ -z "$problem" ] || bad "--mode $2: $problem"
+                    f_mode=$2 ;;
+                --bind)
+                    problem=$(bind_problem "$2")
+                    [ -z "$problem" ] || bad "--bind $2: $problem"
+                    f_bind=$2 ;;
+                --web-port)
+                    is_port "$2" || bad "--web-port $2: a port is $PORT_RULE."
+                    f_web=$2 ;;
+                --tab-ports)
+                    is_range "$2" || bad "--tab-ports $2: it must be $RANGE_RULE."
+                    f_tabs=$2 ;;
+                --tcp-ports)
+                    is_range "$2" || bad "--tcp-ports $2: it must be $RANGE_RULE."
+                    f_tcp=$2 ;;
+                --status-port)
+                    is_port "$2" || bad "--status-port $2: a port is $PORT_RULE."
+                    f_status=$2 ;;
+            esac
+            shift 2 ;;
+        --start | --yes | -y) start=yes; shift ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+
+# What each setting is now: the flag, else .env, else the default.
+mode=$(env_value CL_MODE)
+mode=${f_mode:-${mode:-$mode_default}}
+bind=$(env_value CL_BIND)
+bind=${f_bind:-${bind:-$DEF_BIND}}
+web=$(env_value CL_WEB_PORT)
+web=${f_web:-${web:-$DEF_WEB}}
+tabs=$(env_value CL_ORIGIN_PORTS)
+tabs=${f_tabs:-${tabs:-$DEF_TABS}}
+tcp=$(env_value CL_PASSTHROUGH_PORTS)
+tcp=${f_tcp:-${tcp:-$DEF_TCP}}
+status=$(env_value CL_STATUS_PORT)
+status=${f_status:-${status:-$DEF_STATUS}}
+
+ts_ip='' ts_name=''
+if command -v tailscale >/dev/null 2>&1; then
+    ts_ip=$(tailscale ip -4 2>/dev/null | head -n 1 || true)
+    ts_name=$(tailnet_name)
+fi
+
+cert=no
+if [ "$interactive" = yes ]; then
+    echo "Setting up clanker-learn. Press Enter to keep the value in brackets."
+    ask_mode
+    ask_bind
+    ask_ports
+    if [ -n "$ts_ip" ] && [ "$bind" = "$ts_ip" ]; then
+        echo
+        echo "4. The page's certificate is its own by default, and browsers warn about it (the editor's previews do not work under it)."
+        name=${ts_name:-this machine\'s tailnet name}
+        if confirm "Get a trusted certificate for $name from Tailscale?"; then
+            cert=yes
+        fi
     fi
+else
+    problem=$(mode_problem "$mode")
+    [ -z "$problem" ] || bad "The mode (CL_MODE=$mode): $problem Choose it with --mode."
+    problem=$(bind_problem "$bind")
+    [ -z "$problem" ] || bad "The address (CL_BIND=$bind): $problem Choose one with --bind <address>."
+    problem=$(ports_problem "$web" "$tabs" "$tcp" "$status")
+    [ -z "$problem" ] || bad "$problem Choose them with --web-port, --tab-ports, --tcp-ports and --status-port."
+fi
+
+echo
+echo "The settings:"
+echo "  Mode (CL_MODE)                        $mode"
+echo "  Address (CL_BIND)                     $bind"
+echo "  Page (CL_WEB_PORT)                    $web"
+echo "  Web-app tabs (CL_ORIGIN_PORTS)        $tabs"
+echo "  Raw TCP (CL_PASSTHROUGH_PORTS)        $tcp"
+echo "  Status (CL_STATUS_PORT)               $status"
+if [ "$cert" = yes ]; then
+    echo "  A trusted certificate from Tailscale, after the start"
+fi
+
+running=$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)
+if [ "$running" = true ] && { [ "$interactive" = yes ] || [ "$start" = yes ]; }; then
+    echo
+    echo "clanker-learn is running. Applying changed settings re-creates its container: running lessons and"
+    echo "sandboxes are stopped (projects and data stay on the volumes, and the projects that were running start again)."
+fi
+if [ "$interactive" = yes ]; then
+    echo
+    if confirm "Write .env and start clanker-learn now (docker compose up -d)?"; then
+        start=yes
+    fi
+fi
+
+echo
+write_env
+
+if [ "$start" != yes ]; then
+    echo
+    echo "To start clanker-learn with these settings, run in this folder:"
+    echo "    ./setup --start"
+    echo "(or docker compose up -d; ./setup --start also prints the set-up code for the first password)."
+    if [ "$cert" = yes ]; then
+        echo "Then, for the trusted certificate: ./setup cert-tailscale"
+    fi
+    echo
+    echo "Then open $(page_url)"
     exit 0
 fi
 
-create_env
-echo "Wrote .env. Next: docker compose up"
+echo "Starting clanker-learn (docker compose up -d); the first time this builds the image, which takes a few minutes..."
+if ! docker compose up -d; then
+    echo "docker compose up -d failed (above says why). .env holds the settings; run ./setup again to change them." >&2
+    exit 1
+fi
+
+wait_for_page
+echo
+case $page in
+    refused)
+        echo "clanker-learn refused to start: $reason"
+        echo "docker compose logs clanker-learn says more, and docs/guide/troubleshooting.md what to do." ;;
+    off)
+        echo "The page is off (CL_WEB=off), so there is no set-up code. Set the password with:"
+        echo "    docker exec -it clanker-learn cl passwd" ;;
+    late)
+        echo "The page did not answer within 3 minutes; it may still be starting (docker compose logs clanker-learn says how far it is)."
+        how_to_get_code ;;
+    up)
+        if [ "$cert" = yes ]; then
+            set +e
+            (set -e; assume_yes=yes; cert_tailscale)
+            cert_status=$?
+            set -e
+            if [ "$cert_status" -ne 0 ]; then
+                echo "The certificate was not set (above says why); the page keeps its own. Run ./setup cert-tailscale to try again."
+            fi
+            echo
+        fi
+        first_password ;;
+esac
+echo
+echo "Open $(page_url)"

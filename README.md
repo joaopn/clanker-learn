@@ -36,17 +36,16 @@ Learn a technical subject by doing it in a real Linux sandbox, with a tutor that
 
 You need:
 
-- Linux with [Docker](https://docs.docker.com/get-docker/) and Docker Compose. [Sysbox](https://github.com/nestybox/sysbox) is recommended; without it, `./setup` uses privileged mode.
+- Linux with [Docker](https://docs.docker.com/get-docker/) and Docker Compose. [Sysbox](https://github.com/nestybox/sysbox) is recommended; without it, clanker-learn runs in privileged mode.
 - A Claude subscription, or an account with a provider pi supports.
 
 ```bash
 git clone https://github.com/joaopn/clanker-learn.git
 cd clanker-learn
 ./setup
-docker compose up -d
 ```
 
-Open https://127.0.0.1:7788, accept the certificate, and enter the set-up code from `docker compose logs` to choose a password.
+`./setup` asks how to run (sysbox or privileged), where to publish and which ports, then starts clanker-learn and prints a set-up code. Open the address it prints (https://127.0.0.1:7788 by default), accept the certificate, and enter the code to choose a password. Run `./setup` again to change a setting.
 
 <details>
 <summary>Update</summary>
