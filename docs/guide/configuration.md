@@ -34,6 +34,12 @@ They apply at once and are kept by this browser only, like the sidebar's pin and
 ### Tutor
 
 - **Claude token**: the token every project's tutor signs in to Claude with, when it is set. Make it with `claude setup-token` on a machine where you are logged in to Claude. It is not shown again once set; **Replace** or **Remove** it. Without one, each project's tutor uses that project's own Claude Code login. See [Logging in](agents.md#logging-in).
+
+  **Test** runs Claude Code once with the token in a running project that has Claude Code, and says one of:
+  - *The token works*, with the project it was tried in;
+  - *The token was refused*, with Claude Code's own words: it was most likely cut or wrapped when you copied it, so set it again;
+  - *No running project has Claude Code*: start one, then press Test again;
+  - *The test failed*, with what Claude Code said, for anything else.
 - **The default agent**: Claude Code or pi, for lessons that have not started and have not chosen one. See [The default agent](agents.md#the-default-agent).
 - **The tutor's instructions**: the text every tutor is given with each of your messages, in every project. Read it, change it and save it; a lesson under way follows the new text from its next message, starting again from its files. **Back to the shipped text** puts clanker-learn's own text back.
 

@@ -408,6 +408,15 @@ async def put_settings(request):
     return ok(settings_out(db))
 
 
+async def test_claude_token(_request):
+    """Settings → Tutor's Test: Claude Code run once with the token set, in a running project
+    that has it (turn.check_token)."""
+    token = turn.read_token()
+    if not token:
+        raise Refusal("validation", "No Claude token is set: set one first, then test it.")
+    return ok(await turn.check_token(token))
+
+
 # --- the knowledge base, for the Knowledge page (knowledge.py) ---------------------------------
 
 def record_view(db, row):
@@ -787,6 +796,7 @@ def build_app(db, secret):
         web.get("/project-export", project_export), web.post("/project-import", project_import),
         web.get("/cards/{id}", get_card), web.post("/cards/{id}/check", check_card), web.post("/cards/{id}/answer", answer_card),
         web.get("/settings", get_settings), web.put("/settings", put_settings),
+        web.post("/settings/claude-token/test", test_claude_token),
     ])
 
     async def on_shutdown(app):

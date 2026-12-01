@@ -25,6 +25,8 @@ The tools, the cards, the plan, what the tutor knows about you and the context l
 - open the project's **Shell**, run `claude` once, and log in there: that project's tutor then uses that login; or
 - set a token in **Settings → Tutor**: the tutor in every project then uses it, and a new project's first lesson works without a login. Make the token with `claude setup-token` on a machine where you are logged in to Claude. Once set it is not shown again; you can replace or remove it.
 
+A token set in Settings is used instead of a project's own login, in every project. A wrong one, for example cut short when copied, makes every lesson say Claude Code is not logged in, even in a project where you did log in. After setting it, press **Test** beside it: it tries the token in a running project and tells you whether it works.
+
 **pi** has no token in Settings: its login is the project's own. Open the project's Shell, run `pi`, and log in there to your provider (`/login`), or set its key as pi says. A project whose pi has no login says so in the conversation: "pi is not logged in in this project: run pi in its Shell and log in there."
 
 Each login lives in the project's home folder, where anything running in that sandbox can read it: see [Security](security.md#what-is-not-protected).

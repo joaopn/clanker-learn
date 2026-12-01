@@ -185,6 +185,60 @@ def write_token(token):
     os.replace(tmp, TOKEN_FILE)
 
 
+TOKEN_TEST_S = 60          # Settings → Tutor's Test, in one project, before it is ended
+TOKEN_TEST_TOTAL_S = 90    # and over all the projects it tries
+# Claude Code run once with the token from the environment only, as a turn runs it (agents.py).
+TOKEN_TEST_COMMAND = ('cd /workspace && export CLAUDE_CODE_OAUTH_TOKEN="$CL_CLAUDE_TOKEN"; unset CL_CLAUDE_TOKEN; '
+                      "exec claude -p 'Reply with OK.' --max-turns 1 --no-session-persistence")
+TOKEN_REFUSED_SIGNS = (*agents.Claude.LOGIN_SIGNS, "401", "failed to authenticate")
+
+
+async def check_token(token):
+    """Settings → Tutor's Test: Claude Code run once with `token` in the first running project
+    that has it (the projects whose key the service holds, in name order; a stopped one, or one
+    without Claude Code, is passed over). Returns {result: ok | refused | no project | failed,
+    project, detail}: detail is Claude Code's own last line when it did not answer well."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TOKEN_TEST_TOTAL_S
+    try:
+        projects = sorted(os.listdir(KEYS))
+    except FileNotFoundError:
+        projects = []
+    for project in projects:
+        if not os.path.isfile(f"{KEYS}/{project}/id_ed25519"):
+            continue
+        left = deadline - loop.time()
+        if left <= 0:
+            return {"result": "failed", "project": None, "detail": f"no project answered in {TOKEN_TEST_TOTAL_S} seconds"}
+        test_id = secrets.token_hex(8)
+        tag = f"CL_TOKEN_TEST={test_id}"      # what a time limit ends it by (kill_tagged)
+        env = dict(os.environ, CL_CLAUDE_TOKEN=token, CL_TOKEN_TEST=test_id)
+        proc = await asyncio.create_subprocess_exec(*ssh_argv(project, ["CL_CLAUDE_TOKEN", "CL_TOKEN_TEST"]), TOKEN_TEST_COMMAND,
+                                                    env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.PIPE)
+        limit = min(TOKEN_TEST_S, left)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), limit)
+        except TimeoutError:
+            await kill_tagged(project, None, tag)
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            return {"result": "failed", "project": project, "detail": f"Claude Code did not answer in {round(limit)} seconds"}
+        out, err = out.decode(errors="replace"), err.decode(errors="replace")
+        if proc.returncode == 255:      # ssh did not get in: a stopped project, most likely
+            continue
+        if proc.returncode == 127 and "no claude code" in err.lower():
+            continue
+        if proc.returncode == 0:
+            return {"result": "ok", "project": project, "detail": ""}
+        lines = [line.strip() for line in (out + "\n" + err).splitlines() if line.strip()]
+        last = lines[-1][:300] if lines else f"exit {proc.returncode}"
+        refused = any(sign in (out + err).lower() for sign in TOKEN_REFUSED_SIGNS)
+        return {"result": "refused" if refused else "failed", "project": project, "detail": last}
+    return {"result": "no project", "project": None, "detail": ""}
+
+
 def ssh_argv(project, send=()):
     """ssh to the project's sandbox with the project's key, its host key checked against the
     known_hosts the core wrote, and nothing asked of anyone."""

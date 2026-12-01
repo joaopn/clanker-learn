@@ -44,6 +44,8 @@ The service starts `ssh` as a child, with the project's own key and a pinned hos
 
 The answer is stored piece by piece as it is written, each piece with a sequence number, and only then published. A browser that reloads, a second tab, or a dropped connection asks for the pieces after the last one it has and then follows live. A turn is a task of the service, not of a request: closing the browser does not stop it. One turn runs per lesson at a time; lessons run side by side, also in the same project, where their tutors then share the sandbox.
 
+**Test** beside the token in Settings → Tutor asks the tutor service to run `claude -p` once with the token, over the same SSH as a turn and with the token the same way (the environment only). It tries the projects whose key it holds, in name order, passes over one that is stopped (SSH cannot reach it) or has no Claude Code, and answers from the first where Claude Code runs: works, refused (an authentication error, such as a 401), or failed. It gives each project 60 seconds and the whole test 90.
+
 The context line under a conversation ("Context 55k of 200k tokens (92% cached)") is the size of the last request the agent made, not the totals of the turn, which add up every request.
 
 ### Stop, and what an interrupted answer looks like

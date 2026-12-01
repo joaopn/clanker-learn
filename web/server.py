@@ -1580,6 +1580,7 @@ async def broker_port_remove_handler(request: web.Request) -> web.Response:
 TUTOR_URL = URL(os.environ.get("CL_TUTOR_URL", "http://cl-tutor:7801"))
 TUTOR_SECRET_FILE = Path("/run/cl-secret/tutor")
 TUTOR_CALL_TIMEOUT_S = 60
+TUTOR_TOKEN_TEST_TIMEOUT_S = 100   # Settings → Tutor's Test runs Claude Code, for up to 90 s
 # What the tutor service makes ids of: letters, digits, dashes. Matched whole.
 _TUTOR_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 
@@ -1610,23 +1611,25 @@ async def _tutor_gate(request: web.Request) -> web.Response | None:
     return None
 
 
-async def _tutor_call(method: str, path: str, *, query=None, body: dict | None = None) -> web.Response:
+async def _tutor_call(method: str, path: str, *, query=None, body: dict | None = None,
+                      timeout_s: float = TUTOR_CALL_TIMEOUT_S) -> web.Response:
     """One call to the tutor service, its answer passed back with its status and JSON body.
     The service down, absent, or refusing the secret is the contract's 502."""
-    got = await _tutor_fetch(method, path, query=query, body=body)
+    got = await _tutor_fetch(method, path, query=query, body=body, timeout_s=timeout_s)
     if got is None:
         return _tutor_unavailable()
     return web.json_response(got[1], status=got[0])
 
 
-async def _tutor_fetch(method: str, path: str, *, query=None, body: dict | None = None) -> tuple[int, dict] | None:
+async def _tutor_fetch(method: str, path: str, *, query=None, body: dict | None = None,
+                       timeout_s: float = TUTOR_CALL_TIMEOUT_S) -> tuple[int, dict] | None:
     """One call to the tutor service: (status, its JSON answer), or None when it is down,
     absent, or refuses the secret."""
     secret = _tutor_secret()
     if secret is None:
         return None
     url = TUTOR_URL.with_path(path).with_query(query or {})
-    timeout = ClientTimeout(total=TUTOR_CALL_TIMEOUT_S, sock_connect=PASSTHROUGH_CONNECT_TIMEOUT_S)
+    timeout = ClientTimeout(total=timeout_s, sock_connect=PASSTHROUGH_CONNECT_TIMEOUT_S)
     try:
         async with ClientSession(timeout=timeout) as sess, sess.request(
                 method, url, headers={"X-CL-Secret": secret}, allow_redirects=False,
@@ -1702,7 +1705,7 @@ async def tutor_project_lessons_handler(request: web.Request) -> web.Response:
 _TUTOR_PROJECT_KEYS = ("project", "created")
 
 
-def _tutor_route(template: str):
+def _tutor_route(template: str, timeout_s: float = TUTOR_CALL_TIMEOUT_S):
     """A handler forwarding a route of the contract as it is: `template` is the upstream path,
     with `{id}` filled from the request's path after the id is checked. A project named in the
     query or the body is left out (_TUTOR_PROJECT_KEYS)."""
@@ -1724,7 +1727,7 @@ def _tutor_route(template: str):
         if body is not None:
             body = {k: v for k, v in body.items() if k not in _TUTOR_PROJECT_KEYS}
         query = {k: v for k, v in request.rel_url.query.items() if k not in _TUTOR_PROJECT_KEYS}
-        return await _tutor_call(request.method, path, query=query, body=body)
+        return await _tutor_call(request.method, path, query=query, body=body, timeout_s=timeout_s)
     return handler
 
 
@@ -2431,6 +2434,8 @@ def build_app() -> web.Application:
     settings = _tutor_route("/settings")
     app.router.add_get("/broker/tutor/settings", settings)
     app.router.add_put("/broker/tutor/settings", settings)
+    app.router.add_post("/broker/tutor/settings/claude-token/test",
+                        _tutor_route("/settings/claude-token/test", TUTOR_TOKEN_TEST_TIMEOUT_S))
     # Plans: a project's plan, a proposal and the learner's decision on it; the tutor's instructions.
     app.router.add_get("/broker/tutor/project/{name}/plan", tutor_project_lessons_handler)
     app.router.add_get("/broker/tutor/proposals/{id}", _tutor_route("/proposals/{id}"))

@@ -4842,6 +4842,21 @@ function renderTutorSettings(note) {
     };
     const setBtn = h("button", { class: "primary", type: "submit" }, st.claude_token_set ? "Replace" : "Set");
     const remove = st.claude_token_set ? h("button", { type: "button", onclick: () => put("", remove) }, "Remove") : null;
+    // Test: Claude Code run once with the token in a running project (the tutor service picks it).
+    const test = st.claude_token_set ? h("button", { type: "button", onclick: async () => {
+        test.disabled = true;
+        said.className = "muted";
+        said.textContent = "Testing…";
+        said.hidden = false;
+        const r = await tutorApi("POST", "/settings/claude-token/test");
+        const res = r.body.ok && r.body.result;
+        if (!res || typeof res.result !== "string") { renderTutorSettings({ text: errText(r.body), bad: true }); return; }
+        const detail = res.detail || "no reason given";
+        if (res.result === "ok") renderTutorSettings({ text: `The token works: Claude Code answered with it in ${res.project}.` });
+        else if (res.result === "refused") renderTutorSettings({ text: `The token was refused (${detail}): it was probably cut or wrapped when copied. Set it again.`, bad: true });
+        else if (res.result === "no project") renderTutorSettings({ text: "No running project has Claude Code: start one to test the token.", bad: true });
+        else renderTutorSettings({ text: `The test failed (${detail}).`, bad: true });
+    } }, "Test") : null;
     const form = h("form", { class: "form", method: "post", action: "#", onsubmit: (ev) => {
         ev.preventDefault();
         if (!token.value.trim()) { renderTutorSettings({ text: "Paste a token first.", bad: true }); return; }
@@ -4852,7 +4867,7 @@ function renderTutorSettings(note) {
     about,
     formRow("Claude token", token, "made with claude setup-token on a machine where you are logged in to Claude"),
     said,
-    h("div", { class: "btns" }, remove, setBtn));
+    h("div", { class: "btns" }, test, remove, setBtn));
     box.replaceChildren(form);
 }
 
