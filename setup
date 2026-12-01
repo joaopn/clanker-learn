@@ -197,7 +197,7 @@ cert_tailscale() {
                     note=not-asked
                 fi
             fi ;;
-        "$ts_ip") ;;
+        "$ts_ip" | 0.0.0.0) ;;
         *) note=other-address ;;
     esac
 
@@ -265,10 +265,7 @@ mode_problem() {
 
 bind_problem() {
     case $1 in
-        "" | 0.0.0.0 | :: | "[::]" | "*")
-            echo "\"$1\" is not allowed: it publishes every port, including the raw TCP ports that have no login, on every network this machine is on. Bind one address of this machine instead."
-            return 0 ;;
-        *[!0-9.]* | .* | *. | *..*)
+        *[!0-9.]* | "" | .* | *. | *..*)
             echo "\"$1\" is not an IPv4 address (four numbers from 0 to 255, like 192.168.1.20)."
             return 0 ;;
     esac
@@ -404,6 +401,7 @@ address_choices() {
             echo "$address this machine's address on $dev"
         fi
     done
+    echo "0.0.0.0 every address of this machine"
 }
 
 ask_bind() {
@@ -512,6 +510,8 @@ page_url() {
     host=$bind
     if [ -n "$ts_ip" ] && [ "$bind" = "$ts_ip" ] && [ -n "$ts_name" ]; then
         host=$ts_name
+    elif [ "$bind" = 0.0.0.0 ]; then
+        host=${ts_name:-127.0.0.1}
     fi
     echo "https://$host:$web/"
 }
@@ -672,7 +672,7 @@ if [ "$interactive" = yes ]; then
     ask_mode
     ask_bind
     ask_ports
-    if [ -n "$ts_ip" ] && [ "$bind" = "$ts_ip" ]; then
+    if [ -n "$ts_ip" ] && { [ "$bind" = "$ts_ip" ] || [ "$bind" = 0.0.0.0 ]; }; then
         echo
         echo "4. The page's certificate is its own by default, and browsers warn about it (the editor's previews do not work under it)."
         name=${ts_name:-this machine\'s tailnet name}
@@ -699,6 +699,12 @@ echo "  Raw TCP (CL_PASSTHROUGH_PORTS)        $tcp"
 echo "  Status (CL_STATUS_PORT)               $status"
 if [ "$cert" = yes ]; then
     echo "  A trusted certificate from Tailscale, after the start"
+fi
+if [ "$bind" = 0.0.0.0 ]; then
+    echo
+    echo "Warning: 0.0.0.0 publishes clanker-learn on every address of this machine, a public one included if it has one."
+    echo "The page asks for the password, but the raw TCP ports ($tcp, the ports you name by hand in a"
+    echo "project) and the status port ($status) have no login: anyone on those networks can reach them."
 fi
 
 running=$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)

@@ -50,7 +50,7 @@ In a terminal, `./setup` alone asks one question at a time, each showing the val
 | Question | Setting | Flag |
 |---|---|---|
 | The mode, `sysbox` or `privileged`. Offered: sysbox when Docker has sysbox's runtime, privileged when not; sysbox is refused where Docker cannot run it. | `CL_MODE` | `--mode <sysbox\|privileged>` |
-| The address to publish on: `127.0.0.1` (this machine only), the machine's tailnet address, its other addresses, or one you type. `0.0.0.0` is refused. | `CL_BIND` | `--bind <address>` |
+| The address to publish on: `127.0.0.1` (this machine only), the machine's tailnet address, its other addresses, `0.0.0.0` (every address, with a warning), or one you type. | `CL_BIND` | `--bind <address>` |
 | Keep the ports? On no, each in turn: the page, the web-app tabs, the raw TCP ports, the status port. | `CL_WEB_PORT`, `CL_ORIGIN_PORTS`, `CL_PASSTHROUGH_PORTS`, `CL_STATUS_PORT` | `--web-port <n>`, `--tab-ports <lo-hi>`, `--tcp-ports <lo-hi>`, `--status-port <n>` |
 | A trusted certificate from Tailscale, only when the address is the tailnet one. | (the page's certificate) | `./setup cert-tailscale` |
 | Write `.env` and start clanker-learn now (`docker compose up -d`)? | | `--start` |
@@ -113,7 +113,7 @@ The certificate is good for 90 days and is not renewed by itself: run `./setup c
 | Setting | Default | What it does |
 |---|---|---|
 | `CL_MODE` | `sysbox` | `sysbox` or `privileged`. `./setup` offers the one Docker can run. |
-| `CL_BIND` | `127.0.0.1` | The address every port is published on. The default is the machine's loopback, so the page can be reached from this machine and no other. One specific address of this machine (its LAN or tailnet address) makes it reachable from others. `0.0.0.0` is refused. |
+| `CL_BIND` | `127.0.0.1` | The address every port is published on. The default is the machine's loopback, so the page can be reached from this machine and no other. One specific address of this machine (its LAN or tailnet address) makes it reachable from others; `0.0.0.0` from every network the machine is on, where the raw TCP ports and the status port, which have no login, are open too. |
 | `CL_WEB_PORT` | `7788` | The page's port (HTTPS). |
 | `CL_ORIGIN_PORTS` | `11100-11164` | The web-app tabs' ports, one per tab (65 at once). |
 | `CL_PASSTHROUGH_PORTS` | `11200-11299` | The raw TCP ports you name by hand in a project. No login is in front of them. |

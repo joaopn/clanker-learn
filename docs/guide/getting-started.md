@@ -26,7 +26,7 @@ cd clanker-learn
 `./setup` asks a few questions, one at a time. Each shows the value it has now (the default the first time); Enter keeps it.
 
 1. **The mode**: `sysbox` or `privileged` (see [Sysbox or privileged](configuration.md#sysbox-or-privileged)). It offers sysbox when Docker on the machine has sysbox's runtime (`sysbox-runc`) and privileged when it has not, and refuses sysbox where Docker cannot run it.
-2. **The address to publish on**: `127.0.0.1` (this machine only, the default), the machine's tailnet address when it is in a [Tailscale](https://tailscale.com) tailnet, its other addresses, or one you type. `0.0.0.0` is refused: it would publish every port, the raw TCP ports that have no login among them, on every network the machine is on.
+2. **The address to publish on**: `127.0.0.1` (this machine only, the default), the machine's tailnet address when it is in a [Tailscale](https://tailscale.com) tailnet, its other addresses, `0.0.0.0` (every address), or one you type. `0.0.0.0` comes with a warning: the page still asks for the password, but the raw TCP ports and the status port have no login, so anyone on the machine's networks (a public one included) can reach them.
 3. **The ports**: keep them (the page on 7788, the web-app tabs on 11100-11164, the raw TCP ports on 11200-11299, the status port on 8080), or choose each.
 4. **A trusted certificate** from Tailscale, when you chose the tailnet address (see [A trusted certificate](configuration.md#a-trusted-certificate)).
 
