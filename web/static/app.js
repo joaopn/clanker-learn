@@ -424,10 +424,14 @@ function enterApp(projects) {
     // The default agent, named in each lesson's choice of agent.
     if (S.page !== "settings") refreshTutorSettings();
     render();
+    // The first visit: no projects, and this browser has not finished or skipped the tour.
+    if (!S.projects.length && storeGet(TOUR_KEY) !== "1") tourStart();
 }
 
 // Everything of a login goes: timers, terminals (their sockets closed), frames, dialogs.
 function teardownApp() {
+    tourStop();
+    if (tour.hint) tour.hint();
     S.timers.forEach(clearInterval);
     S.timers = [];
     for (const key of Object.keys(S.panes)) dropPane(key);
@@ -1379,7 +1383,9 @@ function makeInterfaceSettings() {
         row("Terminal theme", makeTermThemeSelector()),
         row("Editor zoom", makeIframeZoomSelector()),
         row("CLI width", makeCliWidthSelector()),
-        row("CLI font size", makeTermFontSizeSelector()));
+        row("CLI font size", makeTermFontSizeSelector()),
+        h("div", { class: "field if-row" }, h("span", {}, "First-visit tour"),
+            h("button", { type: "button", onclick: () => { storeDel(TOUR_KEY); tourStart(); } }, "Show the tour again")));
 }
 
 // ---- the sidebar's width: RS's rail splitter ------------------------------------------------
@@ -3421,6 +3427,7 @@ function proposalCard(name, p) {
                 h("button", { type: "button", disabled: card.building, onclick: () => buildAll("build-all/stop") }, "Stop"));
         }
         if (![...L.modules.flatMap((m) => m.lessons), ...L.other].some(canBuild)) return null;
+        setTimeout(buildAllHint, 0);   // once per browser: what Build all is for
         return h("div", { class: "build-all" },
             h("span", { class: "grow" }, "Builds the lessons not started yet, one at a time, in plan order"),
             h("button", { type: "button", class: "primary", disabled: card.building, onclick: () => buildAll("build-all") }, card.building ? "Sending…" : "Build all"));
@@ -6038,6 +6045,196 @@ async function followOp(opId, title, opts) {
     if (opts.onEnd) opts.onEnd(ok, result);
     await refreshProjects();
     if (S.current) refreshServices(S.current);
+}
+
+// ---- the first-visit tour: a dim layer with a lit part, a card beside it ----------------------
+// Shown once per browser, while there are no projects; Settings -> Interface starts it again.
+// The lit part is looked up by its step's function at every tick (render() rebuilds the page),
+// and stays usable: the dim layer blocks every click but the ones on it.
+
+const TOUR_KEY = "cl-tour-done";            // browser storage: "1" once the tour was finished or skipped
+const TOUR_HINT_KEY = "cl-tour-build-all";  // "1" once the Build all hint was shown
+const TOUR_EVERY_MS = 200;
+const TOUR_PAD = 6;                         // px between the lit part and its ring
+const visibleEl = (el) => el && el.isConnected && el.getClientRects().length ? el : null;
+const tourCode = (text) => h("code", {}, text);
+
+const TOUR_STEPS = [
+    { title: "Welcome to clanker-learn", wide: true,
+      text: ["Each project is a sandbox with a tutor that teaches by running real code with you. A quick look at where things start?"] },
+    { title: "The Claude token (optional)",
+      enter: () => { showSettings(); setTimeout(() => { const c = tourTutorCard(); if (c) c[0].scrollIntoView({ block: "center" }); }, 150); },
+      target: () => tourTutorCard(),
+      text: ["A token made with ", tourCode("claude setup-token"), " lets every project's tutor work at once. Without one, the tutor uses the project's own login, made with ",
+             tourCode("claude"), " in its Shell."] },
+    { title: "Your brief",
+      enter: () => { showKnowledge("brief"); setTimeout(() => { const c = tourBriefCards(); if (c) c[0].scrollIntoView({ block: "start" }); }, 300); },
+      target: () => tourBriefCards(),
+      text: ["What every tutor knows about you before a lesson. Write your background here in your own words; tutors add goals and preferences from what you tell them, and you can change any of it."] },
+    { title: "Your first project",
+      enter: () => { tour.count0 = shownProjects().length; },
+      // The sidebar starts hidden: shown while this step is lit (a click in a frame could hide it).
+      ensure: () => { if (!S.railPinned && !S.railExpanded) { S.railExpanded = true; applyRailState(); } },
+      target: () => S.shell && [...document.querySelectorAll(".rail-foot .foot")].find((b) => visibleEl(b) && b.textContent === "+ New project"),
+      done: () => shownProjects().length > tour.count0,
+      text: ["Give it a name and an agent. It gets its own sandbox, and opens on its Goals conversation once it is made."] },
+    { title: "Goals",
+      target: () => [...document.querySelectorAll(".lesson-pane .composer-inner")].find(visibleEl),
+      text: ["Tell the tutor what you want to learn. It proposes a study plan, and the lessons appear under the project once you approve it."] },
+];
+
+const tour = { step: -1, root: null, ring: null, block: null, card: null, timer: null, count0: 0, missing: 0, hint: null };
+
+// Settings' Tutor card from its head to the token form (the instructions below it stay unlit).
+function tourTutorCard() {
+    const body = S.shell && visibleEl(S.shell.settings.tutor);
+    return body ? [body.parentNode.querySelector(".card-head"), body] : null;
+}
+
+// Knowledge's brief: the background card and the goals and preferences below it.
+function tourBriefCards() {
+    const bg = S.page === "knowledge" && visibleEl(document.querySelector(".kb .kb-bg"));
+    const card = bg && bg.closest(".card");
+    return card ? [card, card.nextElementSibling].filter(Boolean) : null;
+}
+
+function tourStart() {
+    tourStop();
+    const ring = h("div", { class: "tour-ring none" });
+    // Clicks on the dim layer go nowhere: not to the page, nor to the floating sidebar's outside-click.
+    const block = h("div", { class: "tour-block", onpointerdown: (ev) => ev.stopPropagation() });
+    const card = h("div", { class: "tour-card", role: "dialog", "aria-label": "Tour", onpointerdown: (ev) => ev.stopPropagation() });
+    tour.root = h("div", { class: "tour" }, block, ring, card);
+    Object.assign(tour, { ring, block, card });
+    document.body.append(tour.root);
+    window.addEventListener("keydown", tourKey, true);
+    window.addEventListener("resize", tourTick);
+    document.addEventListener("scroll", tourTick, true);
+    tour.timer = setInterval(tourTick, TOUR_EVERY_MS);
+    tourGo(0);
+    requestAnimationFrame(() => tour.root && tour.root.classList.add("on"));
+}
+
+// Removes the tour; `done` keeps it from coming back by itself (finished or skipped).
+function tourStop(done) {
+    if (done) storeSet(TOUR_KEY, "1");
+    if (!tour.root) return;
+    clearInterval(tour.timer);
+    window.removeEventListener("keydown", tourKey, true);
+    window.removeEventListener("resize", tourTick);
+    document.removeEventListener("scroll", tourTick, true);
+    const root = tour.root;
+    root.classList.remove("on");
+    setTimeout(() => root.remove(), 250);
+    Object.assign(tour, { step: -1, root: null, ring: null, block: null, card: null, timer: null });
+}
+
+// Esc skips, unless a dialog is in front (its own Esc closes it). Capture: before the dialog's handler.
+function tourKey(ev) {
+    if (ev.key === "Escape" && !document.querySelector(".scrim")) { ev.preventDefault(); tourStop(true); }
+}
+
+function tourGo(i) {
+    if (i >= TOUR_STEPS.length) { tourStop(true); return; }
+    const step = TOUR_STEPS[i];
+    tour.step = i;
+    tour.missing = 0;
+    if (step.enter) step.enter();
+    const last = i === TOUR_STEPS.length - 1;
+    const skip = h("button", { type: "button", class: "link tour-skip", onclick: () => tourStop(true) }, i === 0 ? "Skip" : "Skip tour");
+    const foot = i === 0 ? [h("span", { class: "grow" }), skip, h("button", { type: "button", class: "primary", onclick: () => tourGo(1) }, "Show me")]
+        : [skip, h("span", { class: "grow" }), h("button", { type: "button", onclick: () => tourGo(i - 1) }, "Back"),
+           h("button", { type: "button", class: "primary", onclick: () => tourGo(i + 1) }, last ? "Done" : "Next")];
+    fill(tour.card, h("div", { class: "tour-top" }, h("span", { class: "tour-title" }, step.title), h("span", { class: "tour-count" }, `${i + 1} of ${TOUR_STEPS.length}`)),
+        h("p", { class: "tour-text" }, step.text), h("div", { class: "tour-foot" }, foot));
+    tour.card.classList.toggle("wide", !!step.wide);
+    tourTick();
+    const primary = tour.card.querySelector(".primary");
+    if (primary && !step.target) primary.focus();
+}
+
+// The union of the lit elements' boxes, or null.
+function tourRect(found) {
+    const els = (Array.isArray(found) ? found : [found]).filter(visibleEl);
+    if (!els.length) return null;
+    const rs = els.map((e) => e.getBoundingClientRect());
+    const r = { left: Math.min(...rs.map((x) => x.left)), top: Math.min(...rs.map((x) => x.top)),
+                right: Math.max(...rs.map((x) => x.right)), bottom: Math.max(...rs.map((x) => x.bottom)) };
+    return r.right > r.left && r.bottom > r.top ? r : null;
+}
+
+// Where a box of w x ht goes beside r: right, below, left or above, whichever fits; inside the window.
+function tourPlace(r, w, ht, gap) {
+    const W = window.innerWidth, H = window.innerHeight, m = 12;
+    const clampX = (x) => Math.max(m, Math.min(W - w - m, x));
+    const clampY = (y) => Math.max(m, Math.min(H - ht - m, y));
+    if (!r) return { left: clampX((W - w) / 2), top: clampY((H - ht) / 2) };
+    if (r.right + gap + w <= W - m) return { left: r.right + gap, top: clampY(r.top) };
+    if (r.bottom + gap + ht <= H - m) return { left: clampX(r.left), top: r.bottom + gap };
+    if (r.left - gap - w >= m) return { left: r.left - gap - w, top: clampY(r.top) };
+    if (r.top - gap - ht >= m) return { left: clampX(r.right - w), top: r.top - gap - ht };
+    return { left: clampX(W - w), top: clampY(H - ht) };
+}
+
+const px = (n) => `${Math.round(n)}px`;
+function setStyle(el, props) { for (const [k, v] of Object.entries(props)) if (el.style[k] !== v) el.style[k] = v; }
+
+function tourTick() {
+    if (!tour.root) return;
+    const step = TOUR_STEPS[tour.step];
+    if (step.done && step.done()) { tourGo(tour.step + 1); return; }
+    if (step.ensure) step.ensure();
+    // A dialog in front (the New project box, an operation's progress): the tour steps aside.
+    const aside = !!document.querySelector(".scrim");
+    const r = step.target ? tourRect(step.target()) : null;
+    if (r) tour.missing = 0;
+    else if (step.target && !tour.missing) tour.missing = Date.now();
+    // A lit part not there yet: hidden a moment (it may be on its way), then the card alone in the middle.
+    const waiting = !!step.target && !r && Date.now() - tour.missing < 1500;
+    tour.root.classList.toggle("aside", aside || waiting);
+    if (aside || waiting) return;
+    // The ring a little outside the lit part, but inside the window (the sidebar's foot touches its edge).
+    const W = window.innerWidth, H = window.innerHeight;
+    const hole = r && { left: Math.max(2, r.left - TOUR_PAD), top: Math.max(2, r.top - TOUR_PAD),
+                        right: Math.min(W - 2, r.right + TOUR_PAD), bottom: Math.min(H - 2, r.bottom + TOUR_PAD) };
+    tour.ring.classList.toggle("none", !hole);
+    setStyle(tour.ring, hole ? { left: px(hole.left), top: px(hole.top), width: px(hole.right - hole.left), height: px(hole.bottom - hole.top) }
+        : { left: px(W / 2), top: px(H / 2), width: "0px", height: "0px" });
+    const [a, b, c, d] = hole ? [hole.left, hole.top, hole.right, hole.bottom].map(px) : [];
+    setStyle(tour.block, { clipPath: hole ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a} ${b}, ${c} ${b}, ${c} ${d}, ${a} ${d}, ${a} ${b})` : "" });
+    const at = tourPlace(hole, tour.card.offsetWidth, tour.card.offsetHeight, 14);
+    setStyle(tour.card, { left: px(at.left), top: px(at.top) });
+}
+
+// The Build all hint: once per browser, the first time an approved plan shows Build all; no dim,
+// gone with any click or key. Called when the button is drawn.
+function buildAllHint() {
+    if (tour.hint || tour.root || storeGet(TOUR_HINT_KEY) === "1") return;
+    const target = () => [...document.querySelectorAll(".build-all button.primary")].find(visibleEl);
+    if (!target()) return;
+    storeSet(TOUR_HINT_KEY, "1");
+    const bubble = h("div", { class: "tour-hint", role: "note" }, "Build all prepares the lessons ahead, so they are ready when you open them.");
+    document.body.append(bubble);
+    const place = () => {
+        const r = tourRect(target());
+        if (!r) { bubble.classList.remove("on"); return; }
+        const at = tourPlace(r, bubble.offsetWidth, bubble.offsetHeight, 10);
+        setStyle(bubble, { left: px(at.left), top: px(at.top) });
+        bubble.classList.add("on");
+    };
+    const timer = setInterval(place, TOUR_EVERY_MS);
+    const gone = () => {
+        clearInterval(timer);
+        window.removeEventListener("pointerdown", gone, true);
+        window.removeEventListener("keydown", gone, true);
+        bubble.classList.remove("on");
+        setTimeout(() => bubble.remove(), 250);
+        tour.hint = null;
+    };
+    window.addEventListener("pointerdown", gone, true);
+    window.addEventListener("keydown", gone, true);
+    tour.hint = gone;
+    place();
 }
 
 // ---- go ------------------------------------------------------------------------------------

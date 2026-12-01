@@ -804,3 +804,46 @@ button.qopt:disabled { opacity: 1; cursor: default; }
 
 /* The New project box's Empty / From a file choice */
 .np-mode { width: max-content; margin: 4px 0 8px; }
+
+/* ---- the first-visit tour (app.js tourStart): a dim layer with a lit part, a card beside it ---- */
+.if-row > button { justify-self: start; padding: 4px 12px; font-size: 13px; }
+.tour { position: fixed; inset: 0; z-index: 40; pointer-events: none; opacity: 0; transition: opacity .25s ease; }
+.tour.on { opacity: 1; }
+.tour.aside { opacity: 0; }
+.tour.aside * { pointer-events: none !important; }
+/* Blocks every click but the lit part's (its clip-path cuts the hole); the ring does the dimming. */
+.tour-block { position: absolute; inset: 0; pointer-events: auto; }
+.tour-ring {
+    position: absolute; border-radius: 8px; pointer-events: none;
+    border: 2px solid var(--fg-accent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--fg-accent) 22%, transparent), 0 0 0 200vmax rgba(0, 0, 0, .55);
+    transition: left .3s ease, top .3s ease, width .3s ease, height .3s ease, border-color .2s ease;
+}
+.tour-ring.none { border-color: transparent; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .55); }
+.tour-card {
+    position: absolute; width: 320px; max-width: calc(100vw - 24px); pointer-events: auto;
+    background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 10px;
+    padding: 14px 16px 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35);
+    transition: left .3s ease, top .3s ease;
+}
+.tour-card.wide { width: 380px; padding: 20px 22px 16px; }
+.tour-top { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.tour-title { flex: 1; font-weight: 600; }
+.tour-card.wide .tour-title { font-size: 16px; }
+.tour-count { color: var(--fg-faint); font-size: 12px; white-space: nowrap; }
+.tour-text { color: var(--fg-muted); line-height: 1.5; font-size: 13.5px; }
+.tour-text code { font-size: 12px; }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.tour-foot button { padding: 5px 12px; font-size: 13px; }
+.tour-foot button.link { padding: 0; font-size: 12.5px; color: var(--fg-faint); }
+.tour-foot button.link:hover { color: var(--fg-base); }
+.tour-foot button:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; }
+/* The Build all hint: a small bubble beside the button, no dim. */
+.tour-hint {
+    position: fixed; z-index: 40; max-width: 260px; pointer-events: none; opacity: 0; transform: translateY(4px);
+    background: var(--bg-raised); border: 1px solid var(--border-strong); border-left: 3px solid var(--fg-accent);
+    border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.45; color: var(--fg-base);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .3); transition: opacity .25s ease, transform .25s ease;
+}
+.tour-hint.on { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .tour, .tour-ring, .tour-card, .tour-hint { transition: none; } }

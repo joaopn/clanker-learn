@@ -101,6 +101,19 @@ printf '%s' 'the new password' | docker exec -i clanker-learn cl passwd
 
 `cl passwd` also changes a password that is set, and ends every session. There is one password and no user accounts: clanker-learn is for one learner.
 
+## The first visit
+
+The first time you log in with no projects, a short tour shows where things start. A card says what clanker-learn is: press **Show me** to follow it, or **Skip**. The tour then lights one part of the page at a time, with a short note beside it; the lit part works as usual, so you can do each step as you go:
+
+1. **The Claude token (optional)**: Settings → Tutor. Paste a token made with `claude setup-token`, press **Set** and **Test**, or go on without one: each project's tutor then uses the project's own login, made with `claude` in its Shell.
+2. **Your brief**: Knowledge → Your briefs, what every tutor knows about you before a lesson. Write your background there in your own words; tutors add goals and preferences from what you tell them, and you can change any of it (see [Knowledge](knowledge.md)).
+3. **Your first project**: **+ New project** in the sidebar. The tour waits while the New project box is open and goes on once the project is made.
+4. **Goals**: the message box of the new project's Goals conversation. Tell the tutor what you want to learn; it proposes a study plan, and the lessons appear under the project once you approve it.
+
+**Next** and **Back** move between the steps, **Skip tour** or Esc ends it, and **Done** closes it at the end. Later, the first time an approved plan shows **Build all**, a small note beside it says what it does; it goes with any click.
+
+The browser remembers that you finished or skipped the tour, and it does not come back by itself. To see it again, press **Show the tour again** in Settings → Interface.
+
 ## Opening the page
 
 Log in at the address `./setup` printed (**https://127.0.0.1:7788** by default). The password never leaves the browser: the page sends a proof made from it. A login lasts a working day (8 hours).
