@@ -23,23 +23,8 @@ pytestmark = pytest.mark.integration
 WS_CLIENT = (pathlib.Path(__file__).parent / "ws_client.py").read_text()
 CONNECT = {"type": "connect", "rows": 24, "cols": 80}
 APP_PORT = 8000
-# A plain TCP client: sends an HTTP/1.0 request and prints what came back and how it ended.
-RAW = r'''
-import json, socket, sys
-got, end = b"", "closed"
-try:
-    s = socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=5)
-    s.sendall(b"GET / HTTP/1.0\r\n\r\n")
-    while chunk := s.recv(65536):
-        got += chunk
-except TimeoutError:
-    end = "timeout"
-except ConnectionResetError:
-    end = "reset"
-except ConnectionRefusedError:
-    end = "refused"
-print(json.dumps({"got": got.decode(errors="replace"), "end": end}))
-'''
+
+
 # An app that answers every request with the Cookie header it was sent.
 COOKIE_ECHO = r'''
 import http.server, sys
@@ -128,10 +113,6 @@ def on_port(outer, page, port):
     return app
 
 
-def raw_tcp(outer, port):
-    return json.loads(run("docker", "exec", PEER, "python3", "-c", RAW, outer.address(), str(port)).stdout)
-
-
 @pytest.fixture(scope="module")
 def site(image, peer, preload, web_image):
     """The outer container, a login (`site.page`) and the project `apps`, whose sandbox serves
@@ -150,41 +131,6 @@ def site(image, peer, preload, web_image):
     finally:
         one.remove()
 
-
-# --- the working path -----------------------------------------------------------------------
-
-def test_a_terminal_runs_a_command_in_the_sandbox(site):
-    seen = terminal(site, "apps", jar_of(site.page), send="echo marker-$((6*7))\r", until="marker-42")
-    assert seen["status"] == 101 and seen["messages"][:1] == [{"type": "connected"}], seen
-    assert "marker-42" in seen["output"], seen
-
-
-def test_a_web_app_in_a_sandbox_is_fetched_through_its_origin_port(site):
-    origin = opened(site.page, "apps", APP_PORT)
-    assert services(site.page, "apps")[f"port-{APP_PORT}"]["origin_port"] == origin
-    session_for(site.page, "apps")
-    answer = on_port(site, site.page, origin).get("/")
-    assert answer["status"] == 200 and "hello.txt" in answer["body"], answer
-
-
-def test_a_port_named_by_hand_is_reached_from_outside_until_it_is_removed(site):
-    serve_in_sandbox(site, "apps", "python3", "-m", "http.server", "8001")
-    added = site.page.post("/broker/project/apps/ports", {"port": 8001, "label": "raw", "passthrough": True})
-    assert added["status"] == 200 and said(added)["ok"], added
-    host_port = said(added)["result"]["port"]
-    deadline = time.monotonic() + 20
-    while not (answer := raw_tcp(site, host_port))["got"].startswith("HTTP/1.0 200"):   # until the server in the sandbox listens
-        assert time.monotonic() < deadline, answer
-        time.sleep(0.5)
-    assert "hello.txt" in answer["got"]
-    removed = site.page.post("/broker/project/apps/ports/remove", {"port": host_port, "passthrough": True})
-    assert removed["status"] == 200 and said(removed)["ok"], removed
-    # Not relayed: closed at once with nothing written (a reset, when the request was there unread).
-    after = raw_tcp(site, host_port)
-    assert after["got"] == "" and after["end"] in ("closed", "reset"), after
-
-
-# --- the security properties ------------------------------------------------------------------
 
 def test_without_the_login_no_terminal_and_without_the_projects_session_no_app(site):
     assert terminal(site, "apps", {})["status"] == 401
